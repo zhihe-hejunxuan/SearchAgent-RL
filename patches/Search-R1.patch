@@ -1,0 +1,351 @@
+diff --git a/search_r1/llm_agent/generation.py b/search_r1/llm_agent/generation.py
+index 6b68cb0..48ad2f2 100644
+--- a/search_r1/llm_agent/generation.py
++++ b/search_r1/llm_agent/generation.py
+@@ -368,11 +368,13 @@ class LLMGenerationManager:
+         next_obs, dones, valid_action, is_search = [], [], [], []
+         
+         search_queries = [content for action, content in zip(cur_actions, contents) if action == 'search']
+-        if do_search:
++        n_search = len(search_queries)
++        if do_search and n_search > 0:
+             search_results = self.batch_search(search_queries)
+-            assert len(search_results) == sum([1 for action in cur_actions if action == 'search'])
++            assert len(search_results) == n_search
+         else:
+-            search_results = [''] * sum([1 for action in cur_actions if action == 'search'])
++            # Empty query list must not hit /retrieve (our server returns 422 without `result`).
++            search_results = [''] * n_search
+ 
+         for i, (action, active) in enumerate(zip(cur_actions, active_mask)):
+             
+@@ -443,7 +445,12 @@ If I want to give the final answer, I should put the answer between <answer> and
+         Returns:
+             search results which is concatenated into a string
+         """
+-        results = self._batch_search(queries)['result']
++        if not queries:
++            return []
++        payload = self._batch_search(queries)
++        if not isinstance(payload, dict) or 'result' not in payload:
++            raise RuntimeError(f"retrieve missing `result`: {payload}")
++        results = payload['result']
+         
+         return [self._passages2string(result) for result in results]
+ 
+diff --git a/verl/third_party/vllm/__init__.py b/verl/third_party/vllm/__init__.py
+index 290c837..417c794 100644
+--- a/verl/third_party/vllm/__init__.py
++++ b/verl/third_party/vllm/__init__.py
+@@ -25,6 +25,15 @@ def get_version(pkg):
+ package_name = 'vllm'
+ package_version = get_version(package_name)
+ 
++# Search-R1 vendors version-specific vLLM shims. Unsupported installed versions
++# must not crash import-time (so HF rollout can still run). Selecting
++# actor_rollout_ref.rollout.name=vllm with an unsupported version will fail later
++# with an explicit error in the sharding/rollout builders.
++vllm_version = None
++LLM = None
++LLMEngine = None
++parallel_state = None
++
+ if package_version == '0.3.1':
+     vllm_version = '0.3.1'
+     from .vllm_v_0_3_1.llm import LLM
+@@ -46,6 +55,11 @@ elif package_version == '0.6.3':
+     from .vllm_v_0_6_3.llm import LLMEngine
+     from .vllm_v_0_6_3 import parallel_state
+ else:
+-    raise ValueError(
+-        f'vllm version {package_version} not supported. Currently supported versions are 0.3.1, 0.4.2, 0.5.4 and 0.6.3.'
++    # Soft-fail: keep imports usable for HF rollout / non-vLLM paths.
++    print(
++        f"[Search-R1][warn] installed vllm=={package_version} is not in "
++        f"supported set {{0.3.1, 0.4.2, 0.5.4, 0.6.3}}. "
++        f"Use actor_rollout_ref.rollout.name=hf, or install a supported vllm "
++        f"in a dedicated env.",
++        flush=True,
+     )
+diff --git a/verl/workers/actor/dp_actor.py b/verl/workers/actor/dp_actor.py
+index 4717efc..17a3455 100644
+--- a/verl/workers/actor/dp_actor.py
++++ b/verl/workers/actor/dp_actor.py
+@@ -16,6 +16,7 @@ Single Process Actor
+ """
+ 
+ import itertools
++import os
+ from typing import Iterable, Tuple
+ 
+ import torch
+@@ -31,7 +32,12 @@ from verl.utils.ulysses import ulysses_pad_and_slice_inputs, gather_outpus_and_u
+ from verl.utils.seqlen_balancing import rearrange_micro_batches, get_reverse_idx
+ import verl.utils.torch_functional as verl_F
+ 
+-from flash_attn.bert_padding import pad_input, unpad_input, rearrange, index_first_axis
++try:
++    from flash_attn.bert_padding import pad_input, unpad_input, rearrange, index_first_axis
++    _FLASH_ATTN_AVAILABLE = True
++except ImportError:  # pragma: no cover
++    pad_input = unpad_input = rearrange = index_first_axis = None
++    _FLASH_ATTN_AVAILABLE = False
+ 
+ __all__ = ['DataParallelPPOActor']
+ 
+@@ -49,11 +55,21 @@ class DataParallelPPOActor(BasePPOActor):
+         self.actor_module = actor_module
+         self.actor_optimizer = actor_optimizer
+         self.use_remove_padding = self.config.get('use_remove_padding', False)
++        if self.use_remove_padding and not _FLASH_ATTN_AVAILABLE:
++            print(
++                '[Search-R1][warn] flash_attn missing; forcing use_remove_padding=False',
++                flush=True,
++            )
++            self.use_remove_padding = False
+         print(f'Actor use_remove_padding={self.use_remove_padding}')
+         self.ulysses_sequence_parallel_size = self.config.ulysses_sequence_parallel_size
+         self.use_ulysses_sp = self.ulysses_sequence_parallel_size > 1
+ 
+-        self.compute_entropy_from_logits = torch.compile(verl_F.entropy_from_logits, dynamic=True)
++        # torch.compile has caused illegal memory access on some CUDA stacks; allow disable.
++        if os.environ.get("SEARCH_R1_DISABLE_TORCH_COMPILE", "1") == "1":
++            self.compute_entropy_from_logits = verl_F.entropy_from_logits
++        else:
++            self.compute_entropy_from_logits = torch.compile(verl_F.entropy_from_logits, dynamic=True)
+ 
+     def _forward_micro_batch(self, micro_batch, temperature) -> Tuple[torch.Tensor, torch.Tensor]:
+         """
+@@ -247,7 +263,26 @@ class DataParallelPPOActor(BasePPOActor):
+                 entropy_coeff = self.config.entropy_coeff
+ 
+                 # all return: (bsz, response_length)
++                _dbg = os.getenv('SEARCH_R1_DEBUG_CUDA', '').strip() in ('1', 'true', 'True')
++                if _dbg:
++                    print(
++                        f'[dbg-cuda] micro shapes: input_ids={tuple(data["input_ids"].shape)} '
++                        f'responses={tuple(responses.shape)} attn={tuple(attention_mask.shape)} '
++                        f'pos={tuple(data["position_ids"].shape)} loss_mask={tuple(response_mask.shape)} '
++                        f'adv_finite={bool(torch.isfinite(advantages).all().item())} '
++                        f'dev={data["input_ids"].device} mem_alloc={torch.cuda.memory_allocated()/1e9:.2f}G',
++                        flush=True,
++                    )
++                    torch.cuda.synchronize()
+                 entropy, log_prob = self._forward_micro_batch(micro_batch=data, temperature=temperature)
++                if _dbg:
++                    torch.cuda.synchronize()
++                    print(
++                        f'[dbg-cuda] after forward: log_prob={tuple(log_prob.shape)} '
++                        f'finite={bool(torch.isfinite(log_prob).all().item())} '
++                        f'mem={torch.cuda.memory_allocated()/1e9:.2f}G',
++                        flush=True,
++                    )
+ 
+                 pg_loss, pg_clipfrac, ppo_kl = core_algos.compute_policy_loss(old_log_prob=old_log_prob,
+                                                                               log_prob=log_prob,
+@@ -273,7 +308,16 @@ class DataParallelPPOActor(BasePPOActor):
+                     metrics['actor/kl_coef'] = self.config.kl_loss_coef
+ 
+                 loss = policy_loss / self.gradient_accumulation
++                if _dbg:
++                    print(f'[dbg-cuda] before backward loss={float(loss.detach().item()):.6f}', flush=True)
+                 loss.backward()
++                if _dbg:
++                    torch.cuda.synchronize()
++                    print(
++                        f'[dbg-cuda] after backward OK; mem={torch.cuda.memory_allocated()/1e9:.2f}G '
++                        f'-> clip_grad next',
++                        flush=True,
++                    )
+ 
+                 data = {
+                     'actor/entropy_loss': entropy_loss.detach().item(),
+@@ -283,6 +327,9 @@ class DataParallelPPOActor(BasePPOActor):
+                 }
+                 append_to_dict(metrics, data)
+ 
++            if os.getenv('SEARCH_R1_DEBUG_CUDA', '').strip() in ('1', 'true', 'True'):
++                torch.cuda.synchronize()
++                print('[dbg-cuda] entering _optimizer_step / clip_grad_norm_', flush=True)
+             grad_norm = self._optimizer_step()
+             data = {'actor/grad_norm': grad_norm.detach().item()}
+             append_to_dict(metrics, data)
+diff --git a/verl/workers/critic/dp_critic.py b/verl/workers/critic/dp_critic.py
+index 0842ff4..6d232c0 100644
+--- a/verl/workers/critic/dp_critic.py
++++ b/verl/workers/critic/dp_critic.py
+@@ -31,7 +31,12 @@ from verl.utils.torch_functional import masked_mean
+ from verl.utils.ulysses import ulysses_pad_and_slice_inputs, gather_outpus_and_unpad
+ from verl.utils.seqlen_balancing import rearrange_micro_batches, get_reverse_idx
+ 
+-from flash_attn.bert_padding import pad_input, unpad_input, rearrange, index_first_axis
++try:
++    from flash_attn.bert_padding import pad_input, unpad_input, rearrange, index_first_axis
++    _FLASH_ATTN_AVAILABLE = True
++except ImportError:  # pragma: no cover
++    pad_input = unpad_input = rearrange = index_first_axis = None
++    _FLASH_ATTN_AVAILABLE = False
+ 
+ __all__ = ['DataParallelPPOCritic']
+ 
+@@ -43,6 +48,12 @@ class DataParallelPPOCritic(BasePPOCritic):
+         self.critic_module = critic_module
+         self.critic_optimizer = critic_optimizer
+         self.use_remove_padding = self.config.model.get('use_remove_padding', False)
++        if self.use_remove_padding and not _FLASH_ATTN_AVAILABLE:
++            print(
++                '[Search-R1][warn] flash_attn missing; forcing critic use_remove_padding=False',
++                flush=True,
++            )
++            self.use_remove_padding = False
+         print(f'Critic use_remove_padding={self.use_remove_padding}')
+ 
+         assert self.config.ppo_mini_batch_size % self.config.ppo_micro_batch_size == 0
+diff --git a/verl/workers/fsdp_workers.py b/verl/workers/fsdp_workers.py
+index e5ba4ea..329f666 100644
+--- a/verl/workers/fsdp_workers.py
++++ b/verl/workers/fsdp_workers.py
+@@ -44,6 +44,41 @@ logger = logging.getLogger(__file__)
+ logger.setLevel(os.getenv('VERL_PPO_LOGGING_LEVEL', 'WARN'))
+ 
+ 
++def _select_attn_implementation() -> str:
++    """Prefer flash_attention_2 when installed.
++
++    Without flash_attn, default to *eager* (not sdpa). Torch 2.8 SDPA flash/mem-
++    efficient backends have known illegal-memory-access failures under FSDP +
++    gradient checkpointing; the error often surfaces later at clip_grad_norm_.
++    Override with SEARCH_R1_ATTN_IMPLEMENTATION=sdpa|eager|flash_attention_2.
++    """
++    override = os.getenv('SEARCH_R1_ATTN_IMPLEMENTATION', '').strip()
++    if override:
++        return override
++    try:
++        import flash_attn  # noqa: F401
++        return 'flash_attention_2'
++    except Exception:
++        return 'eager'
++
++
++def _configure_sdp_backends_for_attn(attn_impl: str) -> None:
++    """Pin PyTorch SDPA backends when not using flash-attn (debug / stability)."""
++    if attn_impl == 'flash_attention_2':
++        return
++    # For eager / sdpa-without-flash: prefer math kernel to avoid FA2-in-SDPA IMA.
++    force_math = os.getenv('SEARCH_R1_FORCE_MATH_SDP', '1').strip() not in ('0', 'false', 'False')
++    if not force_math:
++        return
++    try:
++        torch.backends.cuda.enable_flash_sdp(False)
++        torch.backends.cuda.enable_mem_efficient_sdp(False)
++        torch.backends.cuda.enable_math_sdp(True)
++        print(f'[attn] attn_implementation={attn_impl}; SDP backends -> flash=0 mem_eff=0 math=1')
++    except Exception as e:
++        print(f'[attn] failed to pin SDP backends: {e}')
++
++
+ class ActorRolloutRefWorker(Worker):
+     """
+     This worker can be instantiated as a standalone actor or a standalone rollout or a standalone reference policy
+@@ -161,10 +196,14 @@ class ActorRolloutRefWorker(Worker):
+ 
+         with init_context(), warnings.catch_warnings():
+             warnings.simplefilter("ignore")
++            _attn_impl = _select_attn_implementation()
++            _configure_sdp_backends_for_attn(_attn_impl)
++            if self.rank == 0:
++                print(f'[attn] loading AutoModelForCausalLM with attn_implementation={_attn_impl}')
+             actor_module = AutoModelForCausalLM.from_pretrained(pretrained_model_name_or_path=local_path,
+                                                                 torch_dtype=torch_dtype,
+                                                                 config=actor_model_config,
+-                                                                attn_implementation='flash_attention_2',
++                                                                attn_implementation=_attn_impl,
+                                                                 trust_remote_code=trust_remote_code)
+             # some parameters may not in torch_dtype. TODO(zhangchi.usc1992) remove this after we switch to fsdp2
+             actor_module.to(torch_dtype)
+@@ -197,8 +236,17 @@ class ActorRolloutRefWorker(Worker):
+         auto_wrap_policy = get_fsdp_wrap_policy(module=actor_module, config=fsdp_config.get('wrap_policy', None))
+ 
+         if self._is_rollout and self.config.rollout.name == 'hf':
+-            # TODO(zhangchi.usc1992, shengguangming) fix me. Current, auto_wrap_policy causes HFRollout to hang in Gemma
+-            auto_wrap_policy = None
++            # HF + nested FSDP wrap breaks summon_full_params (unshard size half of expected).
++            # Default: disable wrap (Search-R1 original). Opt in via SEARCH_R1_HF_FSDP_WRAP=1
++            # only when free VRAM is tight *and* generate path is verified.
++            enable_wrap = os.getenv('SEARCH_R1_HF_FSDP_WRAP', '').strip() in ('1', 'true', 'True')
++            # Back-compat: SEARCH_R1_HF_DISABLE_FSDP_WRAP=1 always forces off.
++            force_off = os.getenv('SEARCH_R1_HF_DISABLE_FSDP_WRAP', '1').strip() in ('1', 'true', 'True')
++            if force_off or not enable_wrap:
++                print('[fsdp] HF rollout auto_wrap_policy=None (set SEARCH_R1_HF_FSDP_WRAP=1 to enable)')
++                auto_wrap_policy = None
++            else:
++                print('[fsdp] HF rollout keeping auto_wrap_policy (SEARCH_R1_HF_FSDP_WRAP=1)')
+ 
+         print(f'wrap_policy: {auto_wrap_policy}')
+ 
+@@ -264,6 +312,13 @@ class ActorRolloutRefWorker(Worker):
+         elif self.config.rollout.name == 'vllm':
+             from verl.workers.rollout.vllm_rollout import vLLMRollout
+             from verl.workers.sharding_manager import FSDPVLLMShardingManager
++            from verl.third_party.vllm import vllm_version as _vllm_ver
++            if FSDPVLLMShardingManager is None or _vllm_ver is None:
++                raise RuntimeError(
++                    "rollout.name=vllm requires a Search-R1-supported vLLM "
++                    "(0.3.1/0.4.2/0.5.4/0.6.3). Current env is incompatible; "
++                    "set actor_rollout_ref.rollout.name=hf or install a matching vllm."
++                )
+             log_gpu_memory_usage('Before building vllm rollout', logger=None)
+             rollout = vLLMRollout(actor_module=self.actor_module_fsdp,
+                                   config=self.config.rollout,
+@@ -620,7 +675,7 @@ class CriticWorker(Worker):
+             critic_module = AutoModelForTokenClassification.from_pretrained(pretrained_model_name_or_path=local_path,
+                                                                             torch_dtype=torch_dtype,
+                                                                             config=critic_model_config,
+-                                                                            attn_implementation='flash_attention_2',
++                                                                            attn_implementation=_select_attn_implementation(),
+                                                                             trust_remote_code=trust_remote_code)
+ 
+             # some parameters may not in torch_dtype
+@@ -860,7 +915,7 @@ class RewardModelWorker(Worker):
+             reward_module = AutoModelForTokenClassification.from_pretrained(pretrained_model_name_or_path=local_path,
+                                                                             config=model_config,
+                                                                             torch_dtype=torch.bfloat16,
+-                                                                            attn_implementation='flash_attention_2',
++                                                                            attn_implementation=_select_attn_implementation(),
+                                                                             trust_remote_code=trust_remote_code)
+             reward_module.to(torch.bfloat16)
+         auto_wrap_policy = get_fsdp_wrap_policy(module=reward_module, config=self.config.model.fsdp_config)
+diff --git a/verl/workers/rollout/hf_rollout.py b/verl/workers/rollout/hf_rollout.py
+index 1d929e5..d78e7e3 100644
+--- a/verl/workers/rollout/hf_rollout.py
++++ b/verl/workers/rollout/hf_rollout.py
+@@ -78,8 +78,11 @@ class HFRollout(BaseRollout):
+         generation_config = GenerationConfig(temperature=temperature, top_p=top_p, top_k=top_k)
+ 
+         if isinstance(self.module, FSDP):
+-            # recurse need to set to False according to https://github.com/pytorch/pytorch/issues/100069
+-            param_ctx = FSDP.summon_full_params(self.module, writeback=False, recurse=False)
++            # With layer auto_wrap, recurse=False only materializes the root flat param and
++            # breaks / hangs generate. recurse=True is required when nested FSDP units exist.
++            # (Old Gemma workaround used recurse=False + wrap disabled.)
++            has_nested = any(isinstance(m, FSDP) for m in self.module.modules() if m is not self.module)
++            param_ctx = FSDP.summon_full_params(self.module, writeback=False, recurse=has_nested)
+         with param_ctx:
+             with torch.autocast(device_type='cuda', dtype=torch.bfloat16):
+                 output = self.module.generate(
+diff --git a/verl/workers/sharding_manager/__init__.py b/verl/workers/sharding_manager/__init__.py
+index e72fdf0..b6333be 100644
+--- a/verl/workers/sharding_manager/__init__.py
++++ b/verl/workers/sharding_manager/__init__.py
+@@ -28,6 +28,10 @@ else:
+     MegatronVLLMShardingManager = None
+ 
+ if is_vllm_available():
+-    from .fsdp_vllm import FSDPVLLMShardingManager
++    try:
++        from .fsdp_vllm import FSDPVLLMShardingManager
++    except Exception as e:  # noqa: BLE001 — unsupported vendored vllm shim
++        print(f"[Search-R1][warn] FSDPVLLMShardingManager unavailable: {e}", flush=True)
++        FSDPVLLMShardingManager = None
+ else:
+     FSDPVLLMShardingManager = None

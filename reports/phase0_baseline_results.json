@@ -1,0 +1,246 @@
+{
+  "overall": {
+    "direct": {
+      "n": 128,
+      "em": 0.1172,
+      "f1": 0.1208,
+      "avg_search_turns": 0.0,
+      "avg_tokens": 29.45,
+      "valid_action_rate": 1.0,
+      "repeated_search_rate": 0.0
+    },
+    "rag": {
+      "n": 128,
+      "em": 0.3203,
+      "f1": 0.2475,
+      "avg_search_turns": 1.0,
+      "avg_tokens": 68.17,
+      "valid_action_rate": 1.0,
+      "repeated_search_rate": 0.0
+    },
+    "react": {
+      "n": 128,
+      "em": 0.0703,
+      "f1": 0.0813,
+      "avg_search_turns": 0.266,
+      "avg_tokens": 235.95,
+      "valid_action_rate": 0.9629,
+      "repeated_search_rate": 0.0026
+    }
+  },
+  "by_source": {
+    "direct": {
+      "popqa": {
+        "n": 36,
+        "em": 0.0278,
+        "f1": 0.0429,
+        "avg_turns": 0.0
+      },
+      "triviaqa": {
+        "n": 26,
+        "em": 0.1923,
+        "f1": 0.0931,
+        "avg_turns": 0.0
+      },
+      "2wikimultihopqa": {
+        "n": 25,
+        "em": 0.24,
+        "f1": 0.254,
+        "avg_turns": 0.0
+      },
+      "hotpotqa": {
+        "n": 24,
+        "em": 0.0833,
+        "f1": 0.1656,
+        "avg_turns": 0.0
+      },
+      "musique": {
+        "n": 9,
+        "em": 0.0,
+        "f1": 0.0051,
+        "avg_turns": 0.0
+      },
+      "nq": {
+        "n": 8,
+        "em": 0.125,
+        "f1": 0.141,
+        "avg_turns": 0.0
+      }
+    },
+    "rag": {
+      "popqa": {
+        "n": 36,
+        "em": 0.3056,
+        "f1": 0.189,
+        "avg_turns": 1.0
+      },
+      "triviaqa": {
+        "n": 26,
+        "em": 0.5,
+        "f1": 0.1645,
+        "avg_turns": 1.0
+      },
+      "2wikimultihopqa": {
+        "n": 25,
+        "em": 0.32,
+        "f1": 0.2838,
+        "avg_turns": 1.0
+      },
+      "hotpotqa": {
+        "n": 24,
+        "em": 0.25,
+        "f1": 0.4001,
+        "avg_turns": 1.0
+      },
+      "musique": {
+        "n": 9,
+        "em": 0.1111,
+        "f1": 0.1667,
+        "avg_turns": 1.0
+      },
+      "nq": {
+        "n": 8,
+        "em": 0.25,
+        "f1": 0.2995,
+        "avg_turns": 1.0
+      }
+    },
+    "react": {
+      "popqa": {
+        "n": 36,
+        "em": 0.0556,
+        "f1": 0.0801,
+        "avg_turns": 0.472
+      },
+      "triviaqa": {
+        "n": 26,
+        "em": 0.1923,
+        "f1": 0.0957,
+        "avg_turns": 0.115
+      },
+      "2wikimultihopqa": {
+        "n": 25,
+        "em": 0.04,
+        "f1": 0.1172,
+        "avg_turns": 0.24
+      },
+      "hotpotqa": {
+        "n": 24,
+        "em": 0.0,
+        "f1": 0.0317,
+        "avg_turns": 0.167
+      },
+      "musique": {
+        "n": 9,
+        "em": 0.1111,
+        "f1": 0.1111,
+        "avg_turns": 0.111
+      },
+      "nq": {
+        "n": 8,
+        "em": 0.0,
+        "f1": 0.0436,
+        "avg_turns": 0.375
+      }
+    }
+  },
+  "behavior": {},
+  "examples": {
+    "direct": {
+      "correct": {
+        "question": "where was the summer olympics held in 2012?",
+        "gold": [
+          "London",
+          "London, United Kingdom"
+        ],
+        "pred": "London",
+        "data_source": "nq",
+        "search_turns": 0
+      },
+      "incorrect": {
+        "question": "Who is daughter to the third Rebbe of Chabad Lubavitch, named after his father?",
+        "gold": [
+          "Dovber Schneuri"
+        ],
+        "pred": "Mordechai Menachem Mendel Schneerson",
+        "data_source": "musique",
+        "search_turns": 0
+      }
+    },
+    "rag": {
+      "correct": {
+        "question": "where was the summer olympics held in 2012?",
+        "gold": [
+          "London",
+          "London, United Kingdom"
+        ],
+        "pred": "London",
+        "data_source": "nq",
+        "search_turns": 1
+      },
+      "incorrect": {
+        "question": "Who is daughter to the third Rebbe of Chabad Lubavitch, named after his father?",
+        "gold": [
+          "Dovber Schneuri"
+        ],
+        "pred": "Chaya Mushka Schneerson",
+        "data_source": "musique",
+        "search_turns": 1
+      }
+    },
+    "react": {
+      "correct": {
+        "question": "\"Who said \"\"we're more popular than Jesus now\"\", in 1966?\"?",
+        "gold": [
+          "John Winston Ono Lennon, MBE",
+          "Winston Leg-Thigh",
+          "Lennon, John",
+          "Beatle John",
+          "Jhon lennon",
+          "Dr. Winston O'Boogie",
+          "Lennon",
+          "JohnLennon",
+          "9 Newcastle Road",
+          "John Lennon (solo)",
+          "Johnny Lennon",
+          "Dr Winston O'Boogie",
+          "Jack Lennon",
+          "John Winston Ono Lennon",
+          "John lennon",
+          "John and Yoko",
+          "God Save Oz",
+          "John Winston Lennon",
+          "John Lennon",
+          "John Lenin",
+          "Lennon john",
+          "John W. Lennon",
+          "John Lenon",
+          "John Lennon Statement Controversial",
+          "John W. O. Lennon",
+          "John Ono Lennon"
+        ],
+        "pred": "John Lennon",
+        "data_source": "triviaqa",
+        "search_turns": 0
+      },
+      "incorrect": {
+        "question": "where was the summer olympics held in 2012?",
+        "gold": [
+          "London",
+          "London, United Kingdom"
+        ],
+        "pred": "final answer",
+        "data_source": "nq",
+        "search_turns": 0
+      }
+    }
+  },
+  "pairwise": {
+    "rag_better_than_direct": 33,
+    "rag_worse_than_direct": 7,
+    "react_better_than_direct": 8,
+    "react_worse_than_direct": 14,
+    "all_three_correct": 0,
+    "all_three_wrong": 77
+  }
+}

@@ -1,0 +1,136 @@
+experiment: e05_search_r1_compatible_similarity_gigpo
+status: adapter_implemented_not_trained
+notes:
+  - Model path is the Instruct initialization, not the resumed checkpoint recorded in the r55 run config.
+  - Algorithm numbers below are the E04 r55 run (Instruct-init recipe). Absolute warmup steps change because the step budget is 200 rather than r55's 445; the warmup ratio stays 0.285.
+  - gigpo/core_gigpo.py is not modified.
+  - Section 8 harness / GiGPO fixture tests and the 2-iteration smoke were not executed in this change. Do not treat this file as a pass report.
+
+sources:
+  r55_run_config: /data5/hejx/SearchAgent_RL/outputs/e04/e04_grpo_qwen25_3b_vllm_5gpu_r55/e04_run_config.env
+  instruct_init_config: /data5/hejx/SearchAgent_RL/outputs/e04/e04_grpo_qwen25_3b_instruct_vllm/e04_run_config.env
+  e04_launch_script: /data5/hejx/SearchAgent_RL/scripts/06_run_e04.sh
+  search_r1_recipe: /data5/hejx/SearchAgent_RL/third_party/Search-R1/scripts/nq_hotpotqa/v0.2/train_grpo.sh
+  model_used_for_e05: /data5/hejx/SearchAgent_RL/models/Qwen2.5-3B-Instruct
+  train_parquet: /data5/hejx/SearchAgent_RL/data/raw/nq_hotpotqa_train/train.parquet
+  val_parquet_is_e04_test_split: /data5/hejx/SearchAgent_RL/data/raw/nq_hotpotqa_train/test.parquet
+  adapter_config: /data5/hejx/SearchAgent_RL/configs/e05_adapter.json
+  runtime_config: /data5/hejx/SearchAgent_RL/configs/e05_aligned_runtime.json
+
+model:
+  e04_r55_recorded_path: /data5/hejx/SearchAgent_RL/outputs/e04/e04_grpo_qwen25_3b_vllm_5gpu_r40/actor/global_step_15
+  e05_path: /data5/hejx/SearchAgent_RL/models/Qwen2.5-3B-Instruct
+  rule: Instruct init only. The r55 resume checkpoint is not loaded. trainer.resume_mode=disable. lora_rank=0 (full finetune).
+
+data:
+  train_files: /data5/hejx/SearchAgent_RL/data/processed/e05_aligned/train.parquet
+  val_files: /data5/hejx/SearchAgent_RL/data/processed/e05_aligned/test.parquet
+  source_rows_train: 169615
+  source_rows_test: 51713
+  rule: Converter keeps prompt, question, reward_model, data_source and order, and adds env_kwargs/extra_info. val file is the E04 test split; trainer validation is disabled (test_freq=-1, val_before_train=False) so it is not used for model selection.
+  return_raw_chat: true
+  filter_overlong_prompts: false
+  truncation: left
+  filter_note: E04's Search-R1 dataset filter is commented out and its truncation default is error. The adapter left-truncates the step-0 prompt to max_prompt_length, so truncation=left is set explicitly.
+
+rollout_and_lengths:
+  group_size_G: 5
+  env_rollout_n: 5
+  actor_rollout_n: 1
+  max_turns: 4
+  final_rollout: true
+  env_max_steps: 5
+  max_prompt_length: 4096
+  max_response_length: 500
+  max_start_length: 2048
+  max_obs_length: 500
+  topk: 3
+  retriever: http://127.0.0.1:8000/retrieve
+  temperature: 1.0
+  top_p: 1.0
+  top_k: -1
+  tensor_model_parallel_size: 1
+  gpu_memory_utilization: 0.42
+  length_note: max_response_length is the per-turn generation budget, not the whole trajectory. max_start_length trims only the reward prompt (Search-R1's saved prompt side). Generation step 0 uses the chat-templated raw prompt left-truncated to max_prompt_length.
+
+optim:
+  lr: 1.0e-6
+  warmup_ratio: 0.285
+  warmup_style: constant
+  weight_decay: 0.01
+  clip_ratio: 0.2
+  kl_loss: true
+  kl_coef: 0.001
+  kl_type: low_var_kl
+  use_kl_in_reward: false
+  entropy_coeff: 0.001
+  entropy_note: E04 launch script does not override entropy. Search-R1 ppo_trainer.yaml default is 0.001. GiGPO's own example script uses 0; E05 follows the E04/Search-R1 default.
+  grad_clip: 1.0
+  ppo_epochs: 1
+  param_offload: false
+  grad_offload: false
+  optimizer_offload: true
+  ref_param_offload: true
+  use_remove_padding: true
+  gradient_checkpointing: true
+
+gigpo:
+  adv_estimator: gigpo
+  gamma: 0.95
+  step_advantage_w: 1.0
+  mode: mean_std_norm
+  enable_similarity: true
+  similarity_thresh: 0.9
+  invalid_action_penalty: false
+  invalid_action_penalty_coef: 0.0
+  reward_manager: episode
+  intermediate_reward: 0
+  terminal_reward: qa_em.compute_score_em
+  qa_em_requires_at_least_two_answer_tags: true
+
+batch_3gpu:
+  gpu_ids: ["1", "6", "7"]
+  train_batch_size_questions: 60
+  val_batch_size: 60
+  ppo_mini_batch_size: 30
+  ppo_micro_batch_size_per_gpu: 2
+  log_prob_micro_batch_size_per_gpu: 2
+  ref_log_prob_micro_batch_size_per_gpu: 2
+  normalization: verl-agent divides ppo_mini_batch_size by n_gpus because rollout.n is fixed at 1, so 30/3=10 per GPU. Micro per GPU must divide 10. E04 r55 used global micro 15 on 5 GPUs (about 3 per GPU after Search-R1's division). 3 does not divide 10, so E05 uses 2 per GPU. Log-prob micro is the same 2 so adjust_batch's divisor is 6.
+  smoke:
+    train_batch_size: 3
+    val_batch_size: 3
+    ppo_mini_batch_size: 3
+    ppo_micro_batch_size_per_gpu: 1
+    log_prob_micro_batch_size_per_gpu: 1
+  step_row_note: E04 mini-batch counts trajectories. E05 mini-batch counts step rows after GiGPO expansion. Question count and G stay aligned; optimizer update count per iteration is not claimed to be identical.
+
+budget:
+  total_training_steps: 200
+  smoke_steps: 2
+  save_freq_train: 5
+  save_freq_smoke: 2
+  total_epochs: 15
+  steps_per_epoch_at_bs60: 2826
+  epoch_note: 169615/60 drop_last is about 2826 steps, so 200 steps finish inside epoch 1. total_epochs=15 matches the E04 script and does not cut the 200-step cap.
+  warmup_absolute_steps_at_200: 57
+  r55_recorded_steps: 445
+
+anchor_and_prompt:
+  init_anchor: raw question from env_kwargs
+  later_anchor: environment observation text actually returned (information wrap or invalid feedback), without SEARCH_TEMPLATE
+  init_policy_tokens: parquet raw_prompt via apply_chat_template, left pad, left truncate to 4096
+  init_text_placeholder: "<e05_raw_prompt_placeholder>"
+  passage_format: "Doc {idx}(Title: {title}) {text}\\n with idx starting at 1"
+  information_wrap: "\\n\\n<information>{passages}</information>\\n\\n"
+  invalid_feedback: Search-R1 text, no numeric penalty
+  final_step: step index >= 4 sets do_search false; a search action gets empty information and is scored, with no retriever call
+
+known_differences:
+  - GiGPO keeps one training row per action. Search-R1 trains one concatenated sequence with an info mask. Loss is only on the postprocessed action tokens of that row.
+  - Reward string is initial prompt text (last max_start_length prompt tokens) plus chat strings. Observation text is encode/decode truncated to max_obs_length inside the env. This can differ from Search-R1's decode of the concatenated token buffer at BPE boundaries.
+  - Search-R1 final-turn observations are omitted from the reward string. E05 still appends final empty-info or invalid feedback before scoring. Those strings do not add answer tags, so EM is unchanged.
+  - verl-agent adjust_batch (default copy mode) can duplicate step rows to satisfy the micro-batch divisor. Discounted returns are computed before that copy.
+  - env.seed=0 is explicit because E04 has no env.seed key. Framework RNG sequences still differ.
+  - E04 r55 vLLM memory was 0.42 on 5 GPUs and is copied. It was not re-tuned for 3 GPUs.
+  - Deterministic harness comparison, GiGPO core fixtures, and GPU smoke were not run.

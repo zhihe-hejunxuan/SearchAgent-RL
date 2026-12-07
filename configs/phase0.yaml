@@ -1,0 +1,48 @@
+# Phase 0 feasibility defaults (override via env vars in configs/env.sh)
+experiment:
+  name: phase0_feasibility
+  seed: 42
+  allowed_gpus: [0, 1, 2, 3]
+  train_gpus: [0, 1, 2]
+  retriever_gpu: 3
+
+model:
+  name: Qwen/Qwen2.5-3B-Instruct
+  fallback: Qwen/Qwen2.5-1.5B-Instruct
+  lora_rank: 64
+  lora_alpha: 64
+
+data:
+  train_samples: 256
+  eval_samples: 128
+  tiny_samples: 32
+  source: PeterJinGo/nq_hotpotqa_train
+
+retrieval:
+  backend: e5_faiss
+  topk: 3
+  corpus: wiki-18
+  url: http://127.0.0.1:8000/retrieve
+
+rollout:
+  group_size: 4
+  max_turns: 4
+  max_response_length: 512
+  max_prompt_length: 4096
+
+training_smoke:
+  algorithm: grpo
+  train_batch_size: 16
+  total_training_steps: 5
+  micro_batch_size_per_gpu: 2
+  gpu_memory_utilization: 0.5
+
+baselines:
+  - E01_direct
+  - E02_naive_rag
+  - E03_react_prompt
+
+metrics:
+  task: [em, f1]
+  agent: [avg_search_turns, valid_action_rate, repeated_search_rate]
+  rl: [mean_reward, reward_variance, effective_group_ratio, peak_gpu_memory]

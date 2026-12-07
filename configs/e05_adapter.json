@@ -1,0 +1,13 @@
+{
+  "max_turns": 4,
+  "final_rollout": true,
+  "max_start_length": 2048,
+  "max_prompt_length": 4096,
+  "max_response_length": 500,
+  "max_obs_length": 500,
+  "topk": 3,
+  "invalid_action_feedback": "\nMy previous action is invalid. If I want to search, I should put the query between <search> and </search>. If I want to give the final answer, I should put the answer between <answer> and </answer>. Let me try again.\n",
+  "use_e04_qa_em": true,
+  "search_r1_passage_format": true,
+  "information_wrap": "\n\n<information>{passages}</information>\n\n"
+}

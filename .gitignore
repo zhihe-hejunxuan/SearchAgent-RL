@@ -1,0 +1,35 @@
+# Local envs / caches / large assets
+envs/
+models/
+data/
+outputs/
+logs/
+cache/
+tmp_wheels/
+wandb/
+hf_cache/
+
+# Third-party upstream repos (clone at pinned commits + apply patches/, see README)
+third_party/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+
+# matplotlib font cache
+.mplconfig/
+
+# Keep report templates tracked; ignore generated snapshots
+reports/env_check_*.txt
+reports/*_filled.md

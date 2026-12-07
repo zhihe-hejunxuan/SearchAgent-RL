@@ -1,0 +1,72 @@
+diff --git a/verl/trainer/main_ppo.py b/verl/trainer/main_ppo.py
+index ea5ca4d..00e4f61 100644
+--- a/verl/trainer/main_ppo.py
++++ b/verl/trainer/main_ppo.py
+@@ -43,6 +43,19 @@ def run_ppo(config) -> None:
+         runtime_env_kwargs = ray_init_kwargs.get("runtime_env", {})
+ 
+         runtime_env = OmegaConf.merge(default_runtime_env, runtime_env_kwargs)
++        if os.environ.get("E05_ADAPTER_CONFIG"):
++            e05_env = {
++                "E05_ADAPTER_CONFIG": os.environ["E05_ADAPTER_CONFIG"],
++                "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
++            }
++            if os.environ.get("VERL_ATTN_IMPLEMENTATION"):
++                e05_env["VERL_ATTN_IMPLEMENTATION"] = os.environ["VERL_ATTN_IMPLEMENTATION"]
++            if os.environ.get("PROJECT_ROOT"):
++                e05_env["PROJECT_ROOT"] = os.environ["PROJECT_ROOT"]
++            runtime_env = OmegaConf.merge(
++                runtime_env,
++                OmegaConf.create({"env_vars": e05_env}),
++            )
+         ray_init_kwargs = OmegaConf.create({**ray_init_kwargs, "runtime_env": runtime_env})
+         print(f"ray init kwargs: {ray_init_kwargs}")
+         ray.init(**OmegaConf.to_container(ray_init_kwargs))
+@@ -54,6 +67,9 @@ def run_ppo(config) -> None:
+ @ray.remote(num_cpus=1)  # please make sure main_task is not scheduled on head
+ class TaskRunner:
+     def run(self, config):
++        # E05 patches must land in this Ray worker before env / collector import.
++        if os.environ.get("E05_ADAPTER_CONFIG"):
++            import e05_adapter.apply_patches  # noqa: F401
+         # print initial config
+         from pprint import pprint
+ 
+diff --git a/verl/workers/fsdp_workers.py b/verl/workers/fsdp_workers.py
+index 7d9b8b4..651aeb5 100644
+--- a/verl/workers/fsdp_workers.py
++++ b/verl/workers/fsdp_workers.py
+@@ -207,7 +207,10 @@ class ActorRolloutRefWorker(Worker):
+             torch_dtype = PrecisionType.to_dtype(torch_dtype)
+ 
+         # override model kwargs
+-        actor_model_config = AutoConfig.from_pretrained(local_path, trust_remote_code=trust_remote_code, attn_implementation="flash_attention_2")
++        # Allow overriding attention backend (e.g. VERL_ATTN_IMPLEMENTATION=sdpa) when
++        # flash-attn CUDA wheels are unavailable on the host.
++        _attn_impl = os.environ.get("VERL_ATTN_IMPLEMENTATION", "flash_attention_2")
++        actor_model_config = AutoConfig.from_pretrained(local_path, trust_remote_code=trust_remote_code, attn_implementation=_attn_impl)
+                 
+         # patch for kimi-vl
+         if getattr(actor_model_config, "model_type", None) == "kimi_vl":
+@@ -876,7 +879,11 @@ class CriticWorker(Worker):
+ 
+         from transformers import AutoConfig, AutoModelForTokenClassification
+ 
+-        critic_model_config = AutoConfig.from_pretrained(local_path, attn_implementation="flash_attention_2", trust_remote_code=config.model.get("trust_remote_code", False))
++        critic_model_config = AutoConfig.from_pretrained(
++            local_path,
++            attn_implementation=os.environ.get("VERL_ATTN_IMPLEMENTATION", "flash_attention_2"),
++            trust_remote_code=config.model.get("trust_remote_code", False),
++        )
+         critic_model_config.num_labels = 1
+         # patch for kimi-vl
+         if getattr(critic_model_config, "model_type", None) == "kimi_vl":
+@@ -1200,7 +1207,7 @@ class RewardModelWorker(Worker):
+                 pretrained_model_name_or_path=local_path,
+                 config=model_config,
+                 torch_dtype=torch.bfloat16,
+-                attn_implementation="flash_attention_2",
++                attn_implementation=os.environ.get("VERL_ATTN_IMPLEMENTATION", "flash_attention_2"),
+                 trust_remote_code=trust_remote_code,
+             )
+ 
