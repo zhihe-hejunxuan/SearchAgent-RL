@@ -9,6 +9,12 @@
 - 检索：E5-base-v2 稠密检索 + Wikipedia-2018 FAISS Flat，Top-K=3
 - 评测口径：N=128（PopQA/TriviaQA/2Wiki/HotpotQA/MuSiQue/NQ 混测子集），seed=42，greedy，`max_turns=4`
 
+**E04（Search-R1 + GRPO）训练曲线**：答案 EM 稳步提升（→ 0.5），熵随训练下降，单步耗时约 300–410s。曲线按训练阶段拼接（6-GPU → 5-GPU r40 → 5-GPU r55），红色标记为 checkpoint 保存点。
+
+<p align="center">
+  <img src="assets/e04_training_curves.png" alt="E04 training curves" width="80%">
+</p>
+
 ---
 
 ## 核心结果
