@@ -66,9 +66,7 @@
 | E04 | Search-R1 + GRPO | 与 E03 同协议，仅增加 GRPO 训练（结果奖励 + Episode-level Advantage） |
 | E05 | Similarity GiGPO | 在 GRPO 基础上引入 Step-level Advantage（相似度分组），多轮信用分配 |
 
-- E03/E04 协议细则：[`method_e03_e04.md`](method_e03_e04.md)
-- E05 算法、代码锚点与超参：[`method_e05.md`](method_e05.md) · [`E05_implementation_spec.md`](E05_implementation_spec.md)
-- 总实验方案（含 Phase 2 奖励塑形 / Phase 3 检索优化规划）：[`method.md`](method.md)
+- E05 实现细节与超参：[`E05_implementation_spec.md`](E05_implementation_spec.md)
 
 ---
 
@@ -89,7 +87,6 @@ SearchAgent_RL/
 ├── patches/                  # 第三方框架的本地修改补丁
 │   ├── verl-agent.patch
 │   └── Search-R1.patch
-├── method*.md                # 各实验方案与实现说明
 ├── data/  models/  outputs/  logs/   # 均不入库（见 .gitignore）
 └── third_party/              # 上游仓库（clone + 打补丁，见下）
 ```
@@ -142,7 +139,7 @@ bash scripts/05_run_baseline.sh rag
 bash scripts/05_run_e03.sh
 
 # E04（Search-R1 + GRPO）
-bash scripts/06_run_e04.sh          # 细则见 method_e03_e04.md
+bash scripts/06_run_e04.sh
 
 # E05（Similarity GiGPO）
 bash scripts/run_e05_gigpo.sh train configs/e05_aligned_runtime.json
