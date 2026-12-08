@@ -15,17 +15,23 @@
   <img src="assets/e04_training_curves.png" alt="E04 training curves" width="80%">
 </p>
 
+**E05（Search-R1 + Similarity GiGPO）训练曲线**：答案 EM 从 ~0.27 稳步升至 ~0.42 并收敛，熵从 ~1.2 降到 ~0.5，单步耗时约 450s。红色标记为 checkpoint 保存点（每 5 步）。
+
+<p align="center">
+  <img src="assets/e05_training_curves.png" alt="E05 training curves" width="80%">
+</p>
+
 ---
 
 ## 核心结果
 
-| 实验 | 方法 | Overall EM | F1 |
-|------|------|-----------:|-----:|
-| **E01** | Direct LLM（无检索） | 11.72% | 18.29% |
-| **E02** | Naive RAG（固定单轮检索） | 32.03% | 38.05% |
-| **E03** | Search-R1 w/o RL（官方 Harness） | 33.59% | 39.97% |
-| **E04** | Search-R1 + **GRPO**（g100） | 35.94% | 41.98% |
-| **E05** | Search-R1 + **Similarity GiGPO**（g200） | **39.06%** | **46.60%** |
+| 实验 | 方法 | 训练 step | Overall EM | F1 |
+|------|------|:---------:|-----------:|-----:|
+| **E01** | Direct LLM（无检索） | — | 11.72% | 18.29% |
+| **E02** | Naive RAG（固定单轮检索） | — | 32.03% | 38.05% |
+| **E03** | Search-R1 w/o RL（官方 Harness） | — | 33.59% | 39.97% |
+| **E04** | Search-R1 + **GRPO** | 100（训练持续中） | 35.94% | 41.98% |
+| **E05** | Search-R1 + **Similarity GiGPO** | 200 | **39.06%** | **46.60%** |
 
 相对提升（EM 百分点）：
 
@@ -46,7 +52,7 @@
 
 > 关键发现：GiGPO（E05）在 **EM 更高（+3.12pp）** 的同时，搜索使用率从 99.2% 降到 70.3%、平均搜索轮数从 1.38 降到 0.78——即学会了「在已有知识时跳过搜索」，以更少的检索获得更好的答案。E05 在 g50→g200 训练过程中 EM 从 33.6% 单调升至 39.1%，搜索率同步下降，二者呈明显的效率-准确率权衡。
 
-> 口径说明：所有实验共用同一基础模型（Qwen2.5-3B-Instruct）、官方 Search-R1 Prompt/Harness、检索器（E5+wiki-18 Top-K=3）与 `max_turns=4`，评测集 N=128、seed=42、greedy。E04 取全局步 100 的 ckpt，E05 取最终 ckpt（g200）。分数据集明细见 [`reports/e01_e03_results.md`](reports/e01_e03_results.md)，E04 评测见 `outputs/e04/e04_eval_r55_g100_mgpu/e04_summary.json`，E05 评测见 `outputs/e05/e05_eval/global_step_200/e03_summary.json`。
+> 口径说明：所有实验共用同一基础模型（Qwen2.5-3B-Instruct）、官方 Search-R1 Prompt/Harness、检索器（E5+wiki-18 Top-K=3）与 `max_turns=4`，评测集 N=128、seed=42、greedy。E04 在全局步 100 处取 ckpt（训练此后仍持续至 445 步），E05 取最终 ckpt（g200）。分数据集明细见 [`reports/e01_e03_results.md`](reports/e01_e03_results.md)，E04 评测见 `outputs/e04/e04_eval_r55_g100_mgpu/e04_summary.json`，E05 评测见 `outputs/e05/e05_eval/global_step_200/e03_summary.json`。
 
 ---
 
