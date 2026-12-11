@@ -25,13 +25,13 @@
 
 ## 核心结果
 
-| 实验 | 方法 | 训练 step | Overall EM | F1 |
-|------|------|:---------:|-----------:|-----:|
-| **E01** | Direct LLM（无检索） | — | 11.72% | 18.29% |
-| **E02** | Naive RAG（固定单轮检索） | — | 32.03% | 38.05% |
-| **E03** | Search-R1 w/o RL（官方 Harness） | — | 33.59% | 39.97% |
-| **E04** | Search-R1 + **GRPO** | 100（训练持续中） | 35.94% | 41.98% |
-| **E05** | Search-R1 + **Similarity GiGPO** | 200（训练持续中） | **39.06%** | **46.60%** |
+| 实验 | 方法 | 已完成训练step数 | 最优权重step | Overall EM | F1 |
+|------|------|:---------:|:---------:|-----------:|-----:|
+| **E01** | Direct LLM（无检索） | — | — | 11.72% | 18.29% |
+| **E02** | Naive RAG（固定单轮检索） | — | — | 32.03% | 38.05% |
+| **E03** | Search-R1 w/o RL（官方 Harness） | — | — | 33.59% | 39.97% |
+| **E04** | Search-R1 + **GRPO** | 245 | 180 | 38.28% | 45.87% |
+| **E05** | Search-R1 + **Similarity GiGPO** | 200 | 200 | **39.06%** | **46.60%** |
 
 相对提升（EM 百分点）：
 
@@ -39,20 +39,20 @@
 |------|----:|
 | E02 − E01（检索是否必要） | **+20.3** |
 | E03 − E01（官方多轮 Harness） | **+21.9** |
-| E04 − E03（GRPO 是否有效） | **+2.35** |
-| E05 − E04（GiGPO vs GRPO） | **+3.12** |
+| E04 − E03（GRPO 是否有效） | **+4.69** |
+| E05 − E04（GiGPO vs GRPO） | **+0.78** |
 | E05 − E03（GiGPO vs 未训练） | **+5.47** |
 
 **Agent 行为（N=128 官方 Harness）**：
 
 | 实验 | 搜索使用率 | 平均搜索轮数 | 合法动作率 |
 |------|-----------:|-------------:|-----------:|
-| E04 GRPO @g100 | 99.2% | 1.38 | 96.1% |
+| E04 GRPO @g180 | 98.4% | 1.65 | 95.9% |
 | E05 GiGPO @g200 | **70.3%** | **0.78** | 97.8% |
 
-> 关键发现：GiGPO（E05）在 **EM 更高（+3.12pp）** 的同时，搜索使用率从 99.2% 降到 70.3%、平均搜索轮数从 1.38 降到 0.78——即学会了「在已有知识时跳过搜索」，以更少的检索获得更好的答案。E05 在 g50→g200 训练过程中 EM 从 33.6% 单调升至 39.1%，搜索率同步下降，二者呈明显的效率-准确率权衡。
+> 关键发现：GiGPO（E05）与 GRPO（E04）的 EM 几乎持平（39.06% vs 38.28%，仅 +0.78pp），但 **GiGPO 的搜索成本低得多**——搜索使用率 70.3% vs 98.4%、平均搜索轮数 0.78 vs 1.65。即 GiGPO 学会「在已有知识时跳过搜索」，用约一半的检索量达到与 GRPO 相当的准确率；其核心价值在**搜索效率**而非绝对准确率。
 
-> 口径说明：所有实验共用同一基础模型（Qwen2.5-3B-Instruct）、官方 Search-R1 Prompt/Harness、检索器（E5+wiki-18 Top-K=3）与 `max_turns=4`，评测集 N=128、seed=42、greedy。E04 在全局步 100 处取 ckpt、E05 在全局步 200 处取 ckpt，二者训练均持续中（结果非最终）。分数据集明细见 [`reports/e01_e03_results.md`](reports/e01_e03_results.md)，E04 评测见 `outputs/e04/e04_eval_r55_g100_mgpu/e04_summary.json`，E05 评测见 `outputs/e05/e05_eval/global_step_200/e03_summary.json`。
+> 口径说明：所有实验共用同一基础模型（Qwen2.5-3B-Instruct）、官方 Search-R1 Prompt/Harness、检索器（E5+wiki-18 Top-K=3）与 `max_turns=4`，评测集 N=128、seed=42、greedy。E04 取全局步 180 的最优 ckpt（训练至 245 后因「无长度惩罚的长度 hack 发散」而停训），E05 取最终 ckpt（g200）。E04 多 ckpt 评测见 `outputs/e04/e04_eval_multickpt/e04_multickpt_summary.csv`，E05 评测见 `outputs/e05/e05_eval/global_step_200/e03_summary.json`。注：检索器（E5+FAISS）状态会随时间变化，给绝对 EM 带来约 ±3pp 波动，跨时间段对比需谨慎，同一批评测内的相对排序更可靠。
 
 ---
 
@@ -159,7 +159,7 @@ bash scripts/07_eval_e04_multigpu.sh
 | E01 | 0/1 | Direct LLM | ✅ EM 11.72% | `scripts/05_run_baseline.sh direct` |
 | E02 | 0/1 | Naive RAG | ✅ EM 32.03% | `scripts/05_run_baseline.sh rag` |
 | E03 | 0/1 | Search-R1 (w/o RL) | ✅ EM 33.59% | `scripts/05_run_e03.sh` |
-| E04 | 1 | Search-R1 + GRPO | ✅ EM 35.94% @g100 | `scripts/06_run_e04.sh` |
+| E04 | 1 | Search-R1 + GRPO | ✅ EM 38.28% @g180 | `scripts/06_run_e04.sh` · `scripts/08_eval_e04_multickpt.sh` |
 | E05 | 2.1 | Similarity GiGPO | ✅ EM 39.06% @g200 | `scripts/run_e05_gigpo.sh` · `scripts/08_eval_e05.sh` |
 | E07–E10 | 2.2 | Evidence Reward | 未开始 | TBD |
 | E11–E14 | 3 | Retrieval variants | 未开始 | TBD |
